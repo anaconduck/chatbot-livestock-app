@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { saveChatFeedback } from "@/lib/ai/chatLogger";
-import { checkRateLimit } from "@/lib/security/rateLimiter";
+import { checkRateLimit, getClientIp } from "@/lib/security/rateLimiter";
 
 const feedbackRequestSchema = z.object({
   log_id: z.string().uuid().nullish(),
@@ -14,8 +14,7 @@ const feedbackRequestSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const forwarded = req.headers.get("x-forwarded-for");
-    const clientIp = forwarded?.split(",")[0]?.trim() || "unknown";
+    const clientIp = getClientIp(req.headers);
     const rateCheck = checkRateLimit(`feedback:${clientIp}`, 30, 60 * 1000);
 
     if (!rateCheck.allowed) {

@@ -8,11 +8,12 @@ import {
   FRIENDLY_ERROR_MESSAGES,
   logStructuredChatError,
 } from "@/lib/ai/errors";
-import { checkRateLimit } from "@/lib/security/rateLimiter";
+import { checkRateLimit, getClientIp } from "@/lib/security/rateLimiter";
 import { createClient } from "@/lib/supabase/server";
 
 export const MAX_QUERY_LENGTH = 1000;
 export const MAX_REQUESTS_PER_MINUTE = 15;
+export const MAX_GUEST_CHATS_SERVER = 7;
 
 const chatRequestSchema = z.object({
   query: z.string().trim().min(1).max(MAX_QUERY_LENGTH),
@@ -20,27 +21,51 @@ const chatRequestSchema = z.object({
 });
 
 const ANONYMOUS_CHAT_COOKIE = "tanyaternak_chat_visitor";
+const GUEST_QUOTA_COOKIE = "tanyaternak_guest_quota";
 const ANONYMOUS_CHAT_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
+const GUEST_QUOTA_RESET_MS = 24 * 60 * 60 * 1000; // 24 jam
 
 interface ChatIdentity {
   userId: string;
   authenticated: boolean;
 }
 
-async function getChatIdentity(): Promise<ChatIdentity> {
-  const cookieStore = await cookies();
-  const roleCookie = cookieStore.get("tanyaternak_role")?.value;
+interface GuestQuotaState {
+  count: number;
+  resetAt: number;
+}
 
-  if (roleCookie === "USER" || roleCookie === "ADMIN") {
-    return {
-      userId: `user-${roleCookie.toLowerCase()}`,
-      authenticated: true,
-    };
+function readServerGuestQuota(rawValue: string | undefined): GuestQuotaState {
+  const now = Date.now();
+  if (!rawValue) {
+    return { count: 0, resetAt: now + GUEST_QUOTA_RESET_MS };
   }
 
+  try {
+    const [countPart, resetPart] = rawValue.split(":");
+    const count = Number.parseInt(countPart || "0", 10);
+    const resetAt = Number.parseInt(resetPart || "0", 10);
+    if (
+      !Number.isFinite(count) ||
+      !Number.isFinite(resetAt) ||
+      resetAt <= now
+    ) {
+      return { count: 0, resetAt: now + GUEST_QUOTA_RESET_MS };
+    }
+    return { count: Math.max(0, count), resetAt };
+  } catch {
+    return { count: 0, resetAt: now + GUEST_QUOTA_RESET_MS };
+  }
+}
+
+async function getChatIdentity(): Promise<ChatIdentity> {
+  const cookieStore = await cookies();
+  const isDemoMode = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
+
+  // Verifikasi sesi Supabase asli terlebih dahulu
   const hasSupabaseAuthCookie = cookieStore
     .getAll()
-    .some((c) => c.name.startsWith("sb-"));
+    .some((c) => c.name.startsWith("sb-") && Boolean(c.value));
 
   if (hasSupabaseAuthCookie) {
     try {
@@ -58,6 +83,17 @@ async function getChatIdentity(): Promise<ChatIdentity> {
       }
     } catch {
       // Sesi tetap berjalan sebagai pengunjung anonim bila auth sementara tidak tersedia
+    }
+  }
+
+  // Fallback cookie role HANYA diizinkan saat mode demo aktif
+  if (isDemoMode) {
+    const roleCookie = cookieStore.get("tanyaternak_role")?.value;
+    if (roleCookie === "USER" || roleCookie === "ADMIN") {
+      return {
+        userId: `user-${roleCookie.toLowerCase()}`,
+        authenticated: true,
+      };
     }
   }
 
@@ -90,6 +126,7 @@ export async function POST(req: NextRequest) {
   let userIdentifier = "guest-unknown";
 
   try {
+    const cookieStore = await cookies();
     const identity = await getChatIdentity();
     userIdentifier = identity.userId;
 
@@ -111,8 +148,28 @@ export async function POST(req: NextRequest) {
     parsedQuery = parsedBody.data.query;
     parsedConversationId = parsedBody.data.conversation_id;
 
-    const forwarded = req.headers.get("x-forwarded-for");
-    const clientIp = forwarded?.split(",")[0]?.trim() || "unknown";
+    // Cek kuota tamu di sisi server menggunakan cookie HttpOnly (bukan hanya localStorage)
+    const guestQuota = !identity.authenticated
+      ? readServerGuestQuota(cookieStore.get(GUEST_QUOTA_COOKIE)?.value)
+      : null;
+
+    if (
+      !identity.authenticated &&
+      guestQuota &&
+      guestQuota.count >= MAX_GUEST_CHATS_SERVER
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Anda telah mencapai batas maksimal ${MAX_GUEST_CHATS_SERVER} kali chat tanpa login. Silakan masuk (login) untuk melanjutkan percakapan tanpa batas.`,
+          error_type: "VALIDATION_ERROR",
+          retryable: false,
+        },
+        { status: 429 }
+      );
+    }
+
+    const clientIp = getClientIp(req.headers);
     const rateLimitKey = identity.authenticated
       ? `user:${identity.userId}`
       : `guest:${clientIp}`;
@@ -144,6 +201,26 @@ export async function POST(req: NextRequest) {
       conversation_id: parsedConversationId,
       user: identity.userId,
     });
+
+    // Kuota tamu server hanya bertambah jika jawaban AI berhasil diterima
+    if (!identity.authenticated && guestQuota) {
+      const nextCount = guestQuota.count + 1;
+      const maxAgeSeconds = Math.max(
+        60,
+        Math.ceil((guestQuota.resetAt - Date.now()) / 1000)
+      );
+      cookieStore.set(
+        GUEST_QUOTA_COOKIE,
+        `${nextCount}:${guestQuota.resetAt}`,
+        {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: process.env.NODE_ENV === "production",
+          path: "/",
+          maxAge: maxAgeSeconds,
+        }
+      );
+    }
 
     // Logging opsional ke chat_logs (aman walaupun tabel chat_logs belum dibuat)
     const logId = await recordChatLog({

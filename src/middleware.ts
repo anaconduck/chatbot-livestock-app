@@ -18,13 +18,21 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
-  const roleCookie =
+  const isDemoMode = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
+  const rawRoleCookie =
     request.cookies.get("tanyaternak_role")?.value ||
     request.cookies.get("chickyai_role")?.value;
+  const hasSupabaseSession = request.cookies
+    .getAll()
+    .some((cookie) => cookie.name.startsWith("sb-") && Boolean(cookie.value));
+
+  // Di luar mode demo, cookie role hanya dianggap aktif jika disertai sesi cookie Supabase (sb-*)
+  const effectiveRole =
+    isDemoMode || hasSupabaseSession ? rawRoleCookie : undefined;
 
   // 1. STRICT ADMIN ROLE LOCK:
   // Jika akun adalah ADMIN dan belum logout, ADMIN HANYA BISA MENGAKSES /admin/*
-  if (roleCookie === "ADMIN") {
+  if (effectiveRole === "ADMIN") {
     if (!pathname.startsWith("/admin")) {
       return NextResponse.redirect(new URL("/admin", request.url));
     }
@@ -33,13 +41,13 @@ export async function middleware(request: NextRequest) {
 
   // 2. PROTEKSI ROUTE ADMIN (/admin/*)
   if (pathname.startsWith("/admin")) {
-    if (!roleCookie) {
+    if (!effectiveRole) {
       const loginUrl = new URL("/login", request.url);
       loginUrl.searchParams.set("redirect", pathname);
       return NextResponse.redirect(loginUrl);
     }
 
-    if (roleCookie !== "ADMIN") {
+    if (effectiveRole !== "ADMIN") {
       // Regular user yang mencoba masuk ke admin -> redirect ke /dashboard
       return NextResponse.redirect(new URL("/dashboard", request.url));
     }
@@ -48,7 +56,10 @@ export async function middleware(request: NextRequest) {
   }
 
   // 3. JIKA USER BIASA SUDAH LOGIN MEMBUKA /login ATAU /register -> redirect ke /dashboard
-  if (roleCookie === "USER" && (pathname === "/login" || pathname === "/register")) {
+  if (
+    effectiveRole === "USER" &&
+    (pathname === "/login" || pathname === "/register")
+  ) {
     return NextResponse.redirect(new URL("/dashboard", request.url));
   }
 
@@ -59,7 +70,7 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/profile");
 
   if (isProtectedUserRoute) {
-    if (!roleCookie) {
+    if (!effectiveRole) {
       const loginUrl = new URL("/login", request.url);
       loginUrl.searchParams.set("redirect", pathname);
       return NextResponse.redirect(loginUrl);

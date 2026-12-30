@@ -1,10 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
+function getSafeRedirectPath(rawNext: string | null): string {
+  if (!rawNext) return "/";
+  const trimmed = rawNext.trim();
+  // Tolak URL eksternal, protocol-relative (//evil.com), atau backslash (\)
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\")
+  ) {
+    return "/";
+  }
+  return trimmed;
+}
+
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
-  const next = searchParams.get("next") ?? "/";
+  const next = getSafeRedirectPath(searchParams.get("next"));
 
   if (code) {
     try {
@@ -56,18 +70,14 @@ export async function GET(request: NextRequest) {
           });
         }
 
-        const targetPath =
-          role === "ADMIN"
-            ? "/admin"
-            : next.startsWith("/")
-            ? next
-            : "/";
+        const targetPath = role === "ADMIN" ? "/admin" : next;
 
         const response = NextResponse.redirect(`${origin}${targetPath}`);
         response.cookies.set("tanyaternak_role", role, {
           path: "/",
           maxAge: 60 * 60 * 24,
           sameSite: "lax",
+          secure: process.env.NODE_ENV === "production",
         });
         return response;
       }
