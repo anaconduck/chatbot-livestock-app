@@ -1,53 +1,51 @@
-# TanyaTernak — Platform Riset & Asisten Cerdas Peternakan Unggas
+# TanyaTernak — Platform Riset, Edukasi & Asisten AI Peternakan (ChickAI)
 
-TanyaTernak adalah platform digital dan repositori riset terintegrasi untuk peternakan unggas (layer & broiler), didukung asisten cerdas berbasis Retrieval-Augmented Generation (RAG). Platform ini dikembangkan dalam kerangka Program HIBAH Fakultas Peternakan Universitas Brawijaya (FAPET UB) untuk mendukung hilirisasi riset ilmiah dan peningkatan produktivitas agribisnis peternakan nasional.
+**TanyaTernak** adalah platform digital edukasi, repositori riset, dan asisten konsultasi AI (**ChickAI Assistant**) untuk peternakan unggas dan ternak modern. Platform ini dikembangkan dalam kerangka Program HIBAH Fakultas Peternakan Universitas Brawijaya (FAPET UB) untuk mendukung hilirisasi riset ilmiah dan peningkatan produktivitas agribisnis peternakan nasional.
 
 ---
 
 ## Fitur Utama
 
 1. **Beranda & Edukasi Peternakan (`/`)**
-   - Eksplorasi pilar riset: formulasi nutrisi, biosekuriti 3 zona, manajemen mikroklimat kandang *closed-house*, dan alur kerja terpadu.
+   - Informasi pilar riset peternakan: formulasi nutrisi & pakan, biosekuriti 3 zona, manajemen mikroklimat kandang *closed-house*, dan *smart farming*.
 
-2. **Pusat Riset & Perpustakaan Ilmiah (`/riset`)**
-   - Filter pencarian berbasis domain peternakan (Nutrisi, Penyakit, Manajemen Kandang, IoT).
-   - Wawasan biologis & fisiologi komparatif ayam petelur.
-   - Pustaka dokumen ilmiah (*Research Library*) dengan akses unduh PDF peer-reviewed.
+2. **Riset & Edukasi (`/riset`)**
+   - Katalog **Fun Facts** peternakan dan **Jurnal Ilmiah** dengan filter kategori & pencarian.
+   - Tampilan kartu responsif dengan tombol *Selengkapnya / Sembunyikan* dan tautan langsung ke publikasi ilmiah terkait.
 
 3. **Tentang Kami (`/about`)**
-   - Visi & misi hilirisasi teknologi peternakan.
-   - Dewan pakar & tim peneliti Fakultas Peternakan Universitas Brawijaya.
+   - Visi & misi hilirisasi teknologi peternakan serta profil tim peneliti dan pakar Fakultas Peternakan Universitas Brawijaya.
 
-4. **Sistem Autentikasi Pengguna & Pengelola**
-   - **Login & Registrasi Pengguna (`/login`, `/register`)**: Akses khusus peternak dan praktisi lapangan.
-   - **Portal Pengelola / Administrator (`/admin/login`)**: Verifikasi peran berbasis server untuk keamanan akses manajemen data.
+4. **Asisten Cerdas ChickAI (`/chat` & Floating Chatbot)**
+   - Ditenagai **Google Gemini API** (dengan *parallel model fallback* untuk respons cepat dan stabil) disertai lampiran **referensi jurnal ilmiah otomatis** (OpenAlex, Wikipedia Indonesia, JIIP Fapet UB, JINTP IPB, FAO, Ditjen PKH Kementan, dan Merck Veterinary Manual).
+   - **6 Guardrail Keselamatan Peternakan**:
+     - Akurasi ilmiah & anti-halusinasi.
+     - **Peringatan Darurat & Zoonosis** (dugaan Antraks, kematian mendadak, larangan potong/konsumsi bangkai, arahan lapor Dokter Hewan/Puskeswan).
+     - **Larangan dosis obat keras/suntik** (`ml`/`cc`/`mg`).
+     - **Klarifikasi gejala ambigu** (2–3 pertanyaan lanjutan + pertolongan pertama aman).
+     - **Kejujuran data *real-time*** (tidak menebak harga pasar harian).
+     - **Penolakan sopan topik di luar peternakan** (*out-of-scope*).
+   - **Floating Chatbot** dengan mode *maximize/minimize*, kuota gratis **7x chat tanpa login** (reset per 24 jam, tidak terpotong bila terjadi error koneksi), tombol **"Coba Lagi"** saat gangguan jaringan, serta tombol feedback **Jempol Atas / Jempol Bawah**.
 
-5. **Dashboard Peternak (`/dashboard`)**
-   - Navigasi cepat topik populer peternakan (Nutrisi, Penyakit, Biosekuriti, Broiler, Layer, Produksi Telur, Kandang, Kesehatan).
-   - Riwayat konsultasi dan akses langsung ke asisten riset.
+5. **Sistem Autentikasi & Profil Pengguna (`/login`, `/register`, `/forgot-password`, `/profile`, `/dashboard`)**
+   - Autentikasi berbasis **Supabase Auth** (Email & Password serta **Google OAuth**).
+   - Akses chat tanpa batas kuota dan dashboard peternak setelah login.
 
-6. **Asisten Cerdas Interaktif ChickAI (`/chat`)**
-   - Tanya jawab berbasis literatur dan rujukan ilmiah peternakan.
-   - Menampilkan referensi dokumen terkait (*citations*) pada setiap jawaban.
-
-7. **Floating Assistant Mascot**
-   - Widget obrolan cepat (*quick-drawer*) di seluruh halaman untuk kemudahan konsultasi kapan saja.
-
-8. **Panel Pengelola / Admin (`/admin`)**
-   - Metrik analitik platform dan rekap tren kunjungan vs unduhan.
-   - Modul unggah dan manajemen dokumen PDF riset (*drag & drop*).
-   - Manajemen aktivasi pengguna dan pemantauan sistem.
+6. **Panel Pengelola / Admin (`/admin`)**
+   - **Analitik Platform (`/admin`)**: ringkasan kunjungan dan statistik konten.
+   - **Manajemen Konten Riset & Edukasi (`/admin/documents`)**: tambah, lihat, dan hapus konten *Fun Fact* maupun *Jurnal Ilmiah*.
+   - **Manajemen Pengguna (`/admin/users`)**: pengelolaan daftar pengguna dan peran (`USER` / `ADMIN`).
 
 ---
 
 ## Tech Stack
 
-- **Framework**: Next.js (App Router), React, TypeScript
-- **Styling**: Tailwind CSS
-- **Iconography**: Lucide React
-- **Database & Auth**: Supabase (PostgreSQL, Row-Level Security, Auth)
-- **AI / RAG Integration**: Dify Cloud API / RAG Services dengan fallback mode lokal
-- **Validasi Data**: Zod
+- **Framework**: Next.js 16 (App Router), React 19, TypeScript 5
+- **Styling**: Tailwind CSS v4, Lucide React
+- **Database & Auth**: Supabase (PostgreSQL, Row-Level Security, Supabase Auth & Google OAuth)
+- **AI Engine**: Google Gemini API (`generativelanguage.googleapis.com`)
+- **Validasi & Keamanan**: Zod, API Rate Limiter, Role-Based Access Control (RBAC)
+- **Testing & Analytics**: Vitest, Vercel Analytics
 
 ---
 
@@ -59,59 +57,70 @@ npm install
 ```
 
 ### 2. Konfigurasi Lingkungan (`.env.local`)
-Salin file `.env.example` ke `.env.local`:
+Salin file `.env.example` menjadi `.env.local`:
 ```bash
 cp .env.example .env.local
 ```
 
-Pengaturan lingkungan dasar:
+Isi variabel lingkungan yang diperlukan:
 ```env
 NEXT_PUBLIC_APP_URL=http://localhost:3000
 NEXT_PUBLIC_APP_NAME="TanyaTernak"
-NEXT_PUBLIC_DEMO_MODE=true
+NEXT_PUBLIC_DEMO_MODE=false
 
-# Supabase (Kredensial database & autentikasi)
+# Supabase (Database & Autentikasi)
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-anon-key
-SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-supabase-anon-key
+SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
 
-# Integrasi Dify RAG
-DIFY_BASE_URL=https://api.dify.ai/v1
-DIFY_CHAT_API_KEY=your-dify-chat-key
-DIFY_KNOWLEDGE_API_KEY=your-dify-knowledge-key
-DIFY_DATASET_ID=your-dataset-id
-DIFY_MOCK_MODE=true
+# Google Gemini API (https://aistudio.google.com/apikey)
+GEMINI_API_KEY=your-gemini-api-key
+
+# Opsional: Batas timeout pemanggilan Gemini API dalam ms (Default: 18000)
+LLM_TIMEOUT_MS=18000
 ```
 
-### 3. Menjalankan Server Pengembangan
+### 3. Setup Database Supabase
+Jalankan skema awal di **Supabase SQL Editor** menggunakan file:
+- `supabase/migrations/20260930_initial_schema.sql`
+
+### 4. Menjalankan Server Pengembangan
 ```bash
 npm run dev
 ```
 Buka peramban di [http://localhost:3000](http://localhost:3000).
 
-### 4. Validasi Lint & Build
+### 5. Pengujian & Build Produksi
 ```bash
+npm test
 npm run lint
 npm run build
 ```
 
 ---
 
-## Akun Demo Pengujian
+## Struktur Direktori Singkat
 
-Saat mode demo aktif (`NEXT_PUBLIC_DEMO_MODE=true`), akun berikut dapat digunakan untuk pengujian:
-
-| Peran | Email | Kata Sandi | Tujuan Halaman |
-|---|---|---|---|
-| **Peternak (User)** | `user@demo.local` | `demo1234` | `/login` → `/dashboard` |
-| **Administrator** | `admin@demo.local` | `admin1234` | `/admin/login` → `/admin` |
-
-*Tersedia tombol pengisian otomatis pada formulir login untuk mempermudah demonstrasi.*
-
----
+```text
+src/
+├── app/
+│   ├── (auth)/          # Halaman login, register, forgot & reset password
+│   ├── (public)/        # Halaman tentang kami (/about) & riset edukasi (/riset)
+│   ├── (user)/          # Dashboard pengguna (/dashboard), profil, & ruang chat (/chat)
+│   ├── admin/           # Panel pengelola (statistik, dokumen, pengguna)
+│   └── api/             # Route handlers (chat, feedback, documents, admin, track-view)
+├── components/          # Komponen UI (FloatingChatbot, Navbar, Footer, Toast, dll.)
+├── lib/                 # Integrasi Gemini AI, error handling, auth context, Supabase, rate limiter
+├── server/              # Layer authorization, repository, dan service
+└── types/               # Definisi tipe TypeScript
+supabase/
+└── migrations/          # Skema database & RLS policy Supabase
+tests/
+└── unit/                # Unit test Vitest (keamanan, validasi, rate limiter, guardrail AI)
+```
 
 ---
 
 ## Lisensi & Penghargaan
 
-Aplikasi ini dikembangkan di bawah naungan Program HIBAH Fakultas Peternakan Universitas Brawijaya (FAPET UB) untuk kemajuan teknologi dan agribisnis peternakan nasional.
+Aplikasi ini dikembangkan di bawah naungan **Program HIBAH Fakultas Peternakan Universitas Brawijaya (FAPET UB)** untuk kemajuan teknologi, edukasi, dan agribisnis peternakan nasional.
