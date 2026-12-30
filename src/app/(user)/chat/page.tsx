@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Logo } from "@/components/brand/Logo";
 import { useAuth } from "@/lib/auth/context";
-import type { ChatMessage } from "@/types";
+import type { ChatMessage, FeedbackValue } from "@/types";
 import {
   Send,
   RotateCcw,
@@ -22,11 +22,28 @@ import {
   ArrowLeft,
   LogIn,
   ExternalLink,
+  AlertCircle,
+  ThumbsUp,
+  ThumbsDown,
 } from "lucide-react";
 
 const MAX_GUEST_CHATS = 7;
 const GUEST_CHAT_STORAGE_KEY = "tanyaternak_guest_quota_v3";
 const GUEST_QUOTA_RESET_MS = 24 * 60 * 60 * 1000; // 24 jam
+const CLIENT_CHAT_TIMEOUT_MS = 25_000;
+const DEFAULT_FRIENDLY_ERROR =
+  "Maaf, sistem sedang mengalami kendala koneksi saat memproses pertanyaanmu. Silakan coba beberapa saat lagi.";
+
+function createLocalId(prefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function nowIsoString(): string {
+  return new Date().toISOString();
+}
 
 function readGuestQuota(): number {
   if (typeof window === "undefined") return 0;
@@ -89,17 +106,19 @@ function ChatInner() {
   const { user } = useAuth();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [guestChatCount, setGuestChatCount] = useState(0);
+  const [guestChatCount, setGuestChatCount] = useState<number>(() =>
+    readGuestQuota()
+  );
   const [conversationId, setConversationId] = useState<string>("c-1");
 
-  const [messages, setMessages] = useState<ChatMessage[]>([
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
       id: "greeting",
       conversation_id: "c-1",
       role: "assistant",
       content:
-        "Hai 👋 Selamat datang di ChickAI Assistant!\n\nSaya asisten virtual cerdas TanyaTernak, siap membantu menjawab pertanyaan mengenai riset dan agribisnis peternakan unggas berdasarkan literatur ilmiah terverifikasi.\n\nSilakan tanyakan apa saja yang ingin Anda ketahui.",
-      created_at: new Date().toISOString(),
+        "Hai 👋 Selamat datang di ChickAI Assistant!\n\nSaya asisten virtual cerdas TanyaTernak, siap membantu menjawab pertanyaan mengenai riset, kesehatan ternak, pakan, dan agribisnis peternakan berdasarkan literatur ilmiah terverifikasi.\n\nSilakan tanyakan apa saja yang ingin Anda ketahui.",
+      created_at: nowIsoString(),
     },
   ]);
 
@@ -108,11 +127,13 @@ function ChatInner() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setGuestChatCount(readGuestQuota());
-    const interval = setInterval(() => {
-      setGuestChatCount(readGuestQuota());
-    }, 60 * 1000);
-    return () => clearInterval(interval);
+    const syncQuota = () => setGuestChatCount(readGuestQuota());
+    const initialTimer = setTimeout(syncQuota, 0);
+    const interval = setInterval(syncQuota, 60 * 1000);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
   }, [user]);
 
   useEffect(() => {
@@ -121,97 +142,182 @@ function ChatInner() {
 
   const isGuestLimitReached = !user && guestChatCount >= MAX_GUEST_CHATS;
 
-  const handleSendMessage = async (textToSend?: string) => {
+  const handleSendMessage = async (
+    textToSend?: string,
+    options?: { isRetry?: boolean; retryErrorMsgId?: string }
+  ) => {
     const text = (textToSend || input).trim();
     if (!text || isLoading) return;
 
-    if (!user && guestChatCount >= MAX_GUEST_CHATS) {
+    const currentQuota = readGuestQuota();
+    if (!user && currentQuota >= MAX_GUEST_CHATS) {
+      setGuestChatCount(currentQuota);
       setInput("");
       setMessages((prev) => [
         ...prev,
         {
-          id: `user-${Date.now()}`,
+          id: createLocalId("user"),
           conversation_id: conversationId,
           role: "user",
           content: text,
-          created_at: new Date().toISOString(),
+          created_at: nowIsoString(),
         },
         {
-          id: `limit-${Date.now()}`,
+          id: createLocalId("limit"),
           conversation_id: conversationId,
           role: "assistant",
           content: `Anda telah mencapai batas maksimal ${MAX_GUEST_CHATS} kali chat tanpa login. Silakan masuk (login) sebagai pengguna untuk melanjutkan pertanyaan ke-${MAX_GUEST_CHATS + 1} dan berkonsultasi tanpa batas.`,
-          created_at: new Date().toISOString(),
+          created_at: nowIsoString(),
         },
       ]);
       return;
     }
 
-    if (!user) {
-      const currentCount = readGuestQuota();
-      const nextCount = currentCount + 1;
-      setGuestChatCount(nextCount);
-      saveGuestQuota(nextCount);
+    if (options?.isRetry && options.retryErrorMsgId) {
+      setMessages((prev) =>
+        prev.filter((m) => m.id !== options.retryErrorMsgId)
+      );
+    } else {
+      const userMessage: ChatMessage = {
+        id: createLocalId("user"),
+        conversation_id: conversationId,
+        role: "user",
+        content: text,
+        created_at: nowIsoString(),
+      };
+      setMessages((prev) => [...prev, userMessage]);
+      setInput("");
     }
 
-    const userMessage: ChatMessage = {
-      id: `user-${Date.now()}`,
-      conversation_id: conversationId,
-      role: "user",
-      content: text,
-      created_at: new Date().toISOString(),
-    };
-
-    setMessages((prev) => [...prev, userMessage]);
-    setInput("");
     setIsLoading(true);
+    const controller = new AbortController();
+    const timeout = setTimeout(
+      () => controller.abort(),
+      CLIENT_CHAT_TIMEOUT_MS
+    );
 
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           query: text,
           conversation_id: conversationId,
-          user: user?.id || "peternak_demo",
         }),
       });
 
-      const data = await res.json();
+      const rawBody = await res.text();
+      let data: {
+        ok?: boolean;
+        answer?: string;
+        error?: string;
+        conversation_id?: string;
+        message_id?: string;
+        log_id?: string | null;
+        sources?: ChatMessage["sources"];
+      } | null = null;
+
+      try {
+        data = rawBody ? JSON.parse(rawBody) : null;
+      } catch {
+        data = null;
+      }
+
+      if (!res.ok || !data || data.ok === false || !data.answer) {
+        const friendlyMsg =
+          data?.error && typeof data.error === "string"
+            ? data.error
+            : DEFAULT_FRIENDLY_ERROR;
+        throw new Error(friendlyMsg);
+      }
+
+      if (!user) {
+        const latestCount = readGuestQuota();
+        const nextCount = latestCount + 1;
+        setGuestChatCount(nextCount);
+        saveGuestQuota(nextCount);
+      }
 
       if (data.conversation_id) {
         setConversationId(data.conversation_id);
       }
 
       const aiMessage: ChatMessage = {
-        id: `ai-${Date.now()}`,
+        id: data.message_id || createLocalId("ai"),
         conversation_id: data.conversation_id || conversationId,
         role: "assistant",
-        content: data.answer || "Maaf, belum dapat menghasilkan respon.",
+        content: data.answer,
         sources: data.sources || [],
-        created_at: new Date().toISOString(),
+        logId: data.log_id || null,
+        userQuery: text,
+        feedback: null,
+        isError: false,
+        created_at: nowIsoString(),
       };
 
       setMessages((prev) => [...prev, aiMessage]);
-    } catch {
+    } catch (err: unknown) {
+      let friendlyError = DEFAULT_FRIENDLY_ERROR;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        friendlyError =
+          "Maaf, waktu pemrosesan jawaban habis karena koneksi sedang lambat. Silakan tekan tombol Coba Lagi.";
+      } else if (
+        err instanceof Error &&
+        err.message &&
+        !err.message.toLowerCase().includes("failed to fetch") &&
+        !err.message.toLowerCase().includes("networkerror") &&
+        !err.message.toLowerCase().includes("aborted")
+      ) {
+        friendlyError = err.message;
+      }
+
       setMessages((prev) => [
         ...prev,
         {
-          id: `ai-${Date.now()}`,
+          id: createLocalId("err"),
           conversation_id: conversationId,
           role: "assistant",
-          content:
-            "Terjadi kendala koneksi ke server. Mohon pastikan koneksi backend aktif.",
-          created_at: new Date().toISOString(),
+          content: friendlyError,
+          isError: true,
+          retryQuery: text,
+          created_at: nowIsoString(),
         },
       ]);
     } finally {
+      clearTimeout(timeout);
       setIsLoading(false);
     }
   };
 
+  const handleFeedback = async (msg: ChatMessage, value: FeedbackValue) => {
+    if (msg.feedback === value) return;
+
+    setMessages((prev) =>
+      prev.map((item) =>
+        item.id === msg.id ? { ...item, feedback: value } : item
+      )
+    );
+
+    try {
+      await fetch("/api/chat/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          log_id: msg.logId || null,
+          conversation_id: msg.conversation_id,
+          query: msg.userQuery,
+          response: msg.content,
+          feedback: value,
+        }),
+      });
+    } catch {
+      // Pertahankan status tombol feedback di UI
+    }
+  };
+
   const handleResetChat = () => {
-    const newId = `c-${Date.now()}`;
+    const newId = createLocalId("c");
     setConversationId(newId);
     setMessages([
       {
@@ -219,8 +325,8 @@ function ChatInner() {
         conversation_id: newId,
         role: "assistant",
         content:
-          "Hai 👋 Selamat datang di ChickAI Assistant!\n\nSaya asisten virtual cerdas TanyaTernak, siap membantu menjawab pertanyaan mengenai peternakan ayam berdasarkan dokumen terverifikasi.\n\nSilakan tanyakan apa saja yang ingin Anda ketahui.",
-        created_at: new Date().toISOString(),
+          "Hai 👋 Selamat datang di ChickAI Assistant!\n\nSaya asisten virtual cerdas TanyaTernak, siap membantu menjawab pertanyaan mengenai peternakan berdasarkan dokumen terverifikasi.\n\nSilakan tanyakan apa saja yang ingin Anda ketahui.",
+        created_at: nowIsoString(),
       },
     ]);
   };
@@ -235,7 +341,11 @@ function ChatInner() {
             className="md:hidden p-2 rounded-lg text-[#4A2D1B] hover:bg-[#FAF7F2]"
             aria-label="Toggle Sidebar"
           >
-            {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            {sidebarOpen ? (
+              <X className="w-5 h-5" />
+            ) : (
+              <Menu className="w-5 h-5" />
+            )}
           </button>
           <Logo size="sm" />
           <div className="h-4 w-[1px] bg-[#E8DCCF] hidden sm:block" />
@@ -258,9 +368,8 @@ function ChatInner() {
         </div>
       </header>
 
-      {/* Main Layout: User Registration Info Sidebar + Chat Panel */}
+      {/* Main Layout */}
       <div className="flex-1 flex overflow-hidden relative">
-        {/* Sidebar: Informasi Pendaftaran Pengguna (Pengganti Riwayat Obrolan) */}
         <aside
           className={`fixed md:static inset-y-0 left-0 z-30 w-72 bg-[#FAF7F2] border-r border-[#E8DCCF] flex flex-col transition-transform duration-300 md:translate-x-0 ${
             sidebarOpen ? "translate-x-0" : "-translate-x-full"
@@ -341,7 +450,8 @@ function ChatInner() {
                     <span>Akses Chat Tanpa Batas</span>
                   </div>
                   <p className="text-[11px] text-[#6B5B51] leading-relaxed">
-                    Sebagai pengguna yang telah login, Anda bebas berkonsultasi lebih dari {MAX_GUEST_CHATS} kali tanpa batas kuota.
+                    Sebagai pengguna yang telah login, Anda bebas berkonsultasi
+                    lebih dari {MAX_GUEST_CHATS} kali tanpa batas kuota.
                   </p>
                 </div>
 
@@ -358,7 +468,11 @@ function ChatInner() {
                   Status: Pengunjung Tamu
                 </p>
                 <p className="text-[11px] text-[#6B5B51] leading-relaxed">
-                  Pengunjung tanpa login memiliki kuota maksimal <strong>{MAX_GUEST_CHATS} kali chat</strong> ({Math.min(guestChatCount, MAX_GUEST_CHATS)}/{MAX_GUEST_CHATS} terpakai). Masuk sebagai pengguna untuk chat ke-{MAX_GUEST_CHATS + 1} dan seterusnya tanpa batas.
+                  Pengunjung tanpa login memiliki kuota maksimal{" "}
+                  <strong>{MAX_GUEST_CHATS} kali chat</strong> (
+                  {Math.min(guestChatCount, MAX_GUEST_CHATS)}/{MAX_GUEST_CHATS}{" "}
+                  terpakai). Masuk sebagai pengguna untuk chat ke-
+                  {MAX_GUEST_CHATS + 1} dan seterusnya tanpa batas.
                 </p>
                 <Link
                   href="/login?redirect=/chat"
@@ -405,53 +519,130 @@ function ChatInner() {
                     className={`max-w-[85%] sm:max-w-[78%] rounded-3xl p-4 sm:p-5 shadow-xs leading-relaxed text-sm ${
                       msg.role === "user"
                         ? "bg-[#4A2D1B] text-white rounded-br-sm"
+                        : msg.isError
+                        ? "bg-[#FFF8F6] text-[#5C2318] border border-[#F2C6BE] rounded-bl-sm"
                         : "bg-[#FAF7F2] text-[#2C1D13] border border-[#E8DCCF] rounded-bl-sm"
                     }`}
                   >
-                    <p className="whitespace-pre-line">{msg.content}</p>
-
-                    {msg.sources && msg.sources.length > 0 && (
-                      <div className="mt-4 pt-3.5 border-t border-[#E3D7C9] space-y-2">
-                        <div className="text-xs font-bold text-[#4A2D1B] flex items-center gap-1.5">
-                          <BookOpen className="w-3.5 h-3.5 text-[#DE992B]" />
-                          <span>Sumber & Referensi Internet:</span>
+                    {msg.isError ? (
+                      <div className="space-y-3">
+                        <div className="flex items-start gap-2.5">
+                          <AlertCircle className="w-4 h-4 text-[#C94A38] shrink-0 mt-0.5" />
+                          <p className="whitespace-pre-line">{msg.content}</p>
                         </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                          {msg.sources.map((src, sIdx) => (
-                            <div
-                              key={sIdx}
-                              className="bg-white rounded-xl p-2.5 border border-[#E8DCCF] shadow-2xs space-y-1"
-                            >
-                              {src.url ? (
-                                <a
-                                  href={src.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-xs font-bold text-[#361D10] hover:text-[#DE992B] flex items-start justify-between gap-1.5 group"
-                                >
-                                  <span className="line-clamp-2">{src.title}</span>
-                                  <ExternalLink className="w-3.5 h-3.5 text-[#DE992B] shrink-0 mt-0.5" />
-                                </a>
-                              ) : (
-                                <div className="text-xs font-bold text-[#361D10] truncate">
-                                  📄 {src.title}
-                                </div>
-                              )}
-                              {src.sourceName && (
-                                <div className="text-[10px] font-semibold text-[#966318]">
-                                  Sumber: {src.sourceName}
-                                </div>
-                              )}
-                              {src.snippet && (
-                                <p className="text-[11px] text-[#7A6A60] line-clamp-2">
-                                  {src.snippet}
-                                </p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
+                        {msg.retryQuery && (
+                          <button
+                            type="button"
+                            disabled={isLoading}
+                            onClick={() =>
+                              handleSendMessage(msg.retryQuery, {
+                                isRetry: true,
+                                retryErrorMsgId: msg.id,
+                              })
+                            }
+                            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#4A2D1B] hover:bg-[#382112] disabled:opacity-50 text-white font-bold text-xs transition-colors cursor-pointer shadow-xs"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 text-[#DE992B]" />
+                            <span>Coba Lagi</span>
+                          </button>
+                        )}
                       </div>
+                    ) : (
+                      <>
+                        <p className="whitespace-pre-line">{msg.content}</p>
+
+                        {msg.sources && msg.sources.length > 0 && (
+                          <div className="mt-4 pt-3.5 border-t border-[#E3D7C9] space-y-2">
+                            <div className="text-xs font-bold text-[#4A2D1B] flex items-center gap-1.5">
+                              <BookOpen className="w-3.5 h-3.5 text-[#DE992B]" />
+                              <span>Sumber & Referensi Ilmiah:</span>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                              {msg.sources.map((src, sIdx) => (
+                                <div
+                                  key={sIdx}
+                                  className="bg-white rounded-xl p-2.5 border border-[#E8DCCF] shadow-2xs space-y-1"
+                                >
+                                  {src.url ? (
+                                    <a
+                                      href={src.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-xs font-bold text-[#361D10] hover:text-[#DE992B] flex items-start justify-between gap-1.5 group"
+                                    >
+                                      <span className="line-clamp-2">
+                                        {src.title}
+                                      </span>
+                                      <ExternalLink className="w-3.5 h-3.5 text-[#DE992B] shrink-0 mt-0.5" />
+                                    </a>
+                                  ) : (
+                                    <div className="text-xs font-bold text-[#361D10] line-clamp-2">
+                                      {src.title}
+                                    </div>
+                                  )}
+                                  {(src.author || src.sourceName) && (
+                                    <div className="text-[10px] font-semibold text-[#966318]">
+                                      {src.author
+                                        ? `Penulis: ${src.author}`
+                                        : `Sumber: ${src.sourceName}`}
+                                    </div>
+                                  )}
+                                  {src.snippet && (
+                                    <p className="text-[11px] text-[#7A6A60] line-clamp-2">
+                                      {src.snippet}
+                                    </p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {msg.role === "assistant" && msg.userQuery && (
+                          <div className="mt-3.5 pt-3 border-t border-[#E8DCCF] flex items-center justify-between gap-3 text-xs text-[#8C7B71]">
+                            <span>
+                              {msg.feedback
+                                ? "Terima kasih atas penilaian Anda!"
+                                : "Apakah jawaban ini membantu?"}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleFeedback(msg, "up")}
+                                title="Jawaban membantu"
+                                aria-label="Jawaban membantu"
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[11px] font-semibold transition-colors cursor-pointer ${
+                                  msg.feedback === "up"
+                                    ? "bg-emerald-50 border-emerald-300 text-emerald-700"
+                                    : "bg-white border-[#E2D5C7] text-[#6B5B51] hover:border-[#4A2D1B] hover:text-[#4A2D1B]"
+                                }`}
+                              >
+                                <ThumbsUp className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">
+                                  Membantu
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleFeedback(msg, "down")}
+                                title="Jawaban kurang tepat"
+                                aria-label="Jawaban kurang tepat"
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[11px] font-semibold transition-colors cursor-pointer ${
+                                  msg.feedback === "down"
+                                    ? "bg-amber-50 border-amber-300 text-amber-800"
+                                    : "bg-white border-[#E2D5C7] text-[#6B5B51] hover:border-[#4A2D1B] hover:text-[#4A2D1B]"
+                                }`}
+                              >
+                                <ThumbsDown className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">
+                                  Kurang Tepat
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
 
@@ -492,19 +683,31 @@ function ChatInner() {
                   Saran Pertanyaan:
                 </span>
                 <button
-                  onClick={() => handleSendMessage("Berapa takaran kalsium pakan ayam layer fase puncak?")}
+                  onClick={() =>
+                    handleSendMessage(
+                      "Berapa takaran kalsium pakan ayam layer fase puncak?"
+                    )
+                  }
                   className="px-3 py-1 rounded-full bg-white border border-[#E2D5C7] text-[#4A2D1B] whitespace-nowrap hover:border-[#DE992B] transition-colors"
                 >
                   🌾 Kalsium Layer
                 </button>
                 <button
-                  onClick={() => handleSendMessage("Bagaimana mitigasi penyakit ND dan AI di kandang?")}
+                  onClick={() =>
+                    handleSendMessage(
+                      "Bagaimana mitigasi penyakit ND dan AI di kandang?"
+                    )
+                  }
                   className="px-3 py-1 rounded-full bg-white border border-[#E2D5C7] text-[#4A2D1B] whitespace-nowrap hover:border-[#DE992B] transition-colors"
                 >
                   🛡️ Biosekuriti 3 Zona
                 </button>
                 <button
-                  onClick={() => handleSendMessage("Suhu dan kelembaban ideal kandang closed-house?")}
+                  onClick={() =>
+                    handleSendMessage(
+                      "Suhu dan kelembaban ideal kandang closed-house?"
+                    )
+                  }
                   className="px-3 py-1 rounded-full bg-white border border-[#E2D5C7] text-[#4A2D1B] whitespace-nowrap hover:border-[#DE992B] transition-colors"
                 >
                   🌡️ Suhu Closed-House
@@ -517,7 +720,9 @@ function ChatInner() {
             <div className="px-4 py-3 bg-[#FFF3E0] border-t border-[#E8DCCF]">
               <div className="max-w-3xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
                 <span className="font-semibold text-[#361D10]">
-                  Kuota 3x chat tamu telah habis. Silakan login sebagai pengguna untuk melanjutkan chat ke-4 dan seterusnya.
+                  Kuota {MAX_GUEST_CHATS}x chat tamu telah habis. Silakan login
+                  sebagai pengguna untuk melanjutkan chat ke-
+                  {MAX_GUEST_CHATS + 1} dan seterusnya.
                 </span>
                 <Link
                   href="/login?redirect=/chat"
@@ -545,7 +750,7 @@ function ChatInner() {
                 disabled={isLoading || isGuestLimitReached}
                 placeholder={
                   isGuestLimitReached
-                    ? "Kuota 3x chat tamu habis — silakan login untuk melanjutkan..."
+                    ? `Kuota ${MAX_GUEST_CHATS}x chat tamu habis — silakan login untuk melanjutkan...`
                     : "Tuliskan pertanyaan seputar peternakan, pakan, penyakit, atau kandang..."
                 }
                 className="flex-1 bg-[#FAF7F2] border border-[#E2D5C7] focus:border-[#4A2D1B] focus:ring-1 focus:ring-[#4A2D1B] disabled:opacity-60 disabled:cursor-not-allowed rounded-2xl px-4 py-3.5 text-sm text-[#2C1D13] outline-none shadow-xs transition-colors"

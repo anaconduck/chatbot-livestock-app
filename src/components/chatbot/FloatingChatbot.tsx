@@ -4,13 +4,40 @@ import React, { useState, useRef, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Send, X, Loader2, BookOpen, LogIn, ExternalLink, Maximize2, Minimize2 } from "lucide-react";
+import {
+  Send,
+  X,
+  Loader2,
+  BookOpen,
+  LogIn,
+  ExternalLink,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  AlertCircle,
+  ThumbsUp,
+  ThumbsDown,
+} from "lucide-react";
 import { useAuth } from "@/lib/auth/context";
-import type { ChatMessage } from "@/types";
+import type { ChatMessage, FeedbackValue } from "@/types";
 
 const MAX_GUEST_CHATS = 7;
 const GUEST_CHAT_STORAGE_KEY = "tanyaternak_guest_quota_v3";
 const GUEST_QUOTA_RESET_MS = 24 * 60 * 60 * 1000; // 24 jam
+const CLIENT_CHAT_TIMEOUT_MS = 25_000;
+const DEFAULT_FRIENDLY_ERROR =
+  "Maaf, sistem sedang mengalami kendala koneksi saat memproses pertanyaanmu. Silakan coba beberapa saat lagi.";
+
+function createLocalId(prefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function nowIsoString(): string {
+  return new Date().toISOString();
+}
 
 function readGuestQuota(): number {
   if (typeof window === "undefined") return 0;
@@ -29,7 +56,6 @@ function readGuestQuota(): number {
       }
       return Math.max(0, count);
     }
-    // Migrasi bila masih tersimpan sebagai angka biasa
     if (typeof parsed === "number" && parsed > 0) {
       const migrated = {
         count: parsed,
@@ -72,7 +98,6 @@ export const FloatingChatbot: React.FC = () => {
   const pathname = usePathname();
   const { user } = useAuth();
 
-  // Sembunyikan chatbot di halaman autentikasi, ruang chat penuh (/chat), dan panel admin (/admin)
   const isHiddenPage =
     pathname.startsWith("/login") ||
     pathname.startsWith("/register") ||
@@ -87,15 +112,17 @@ export const FloatingChatbot: React.FC = () => {
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [conversationId, setConversationId] = useState<string>();
-  const [guestChatCount, setGuestChatCount] = useState(0);
-  const [messages, setMessages] = useState<ChatMessage[]>([
+  const [guestChatCount, setGuestChatCount] = useState<number>(() =>
+    readGuestQuota()
+  );
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
       id: "initial-greeting",
       conversation_id: "quick-chat",
       role: "assistant",
       content:
-        "Hai 👋 Selamat datang di ChickAI Assistant!\n\nSaya asisten virtual cerdas TanyaTernak, siap membantu menjawab pertanyaan mengenai riset, manajemen pakan, biosekuriti, dan agribisnis peternakan unggas.\n\nSilakan tanyakan apa saja yang ingin Anda ketahui.",
-      created_at: new Date().toISOString(),
+        "Hai 👋 Selamat datang di ChickAI Assistant!\n\nSaya asisten virtual cerdas TanyaTernak berbasis dokumen ilmiah, siap membantu menjawab pertanyaan seputar manajemen pakan, kesehatan ternak, biosekuriti, dan kandang.\n\nSilakan tanyakan apa saja yang ingin Anda ketahui.",
+      created_at: nowIsoString(),
     },
   ]);
 
@@ -104,21 +131,21 @@ export const FloatingChatbot: React.FC = () => {
   const prevMessagesLength = useRef(messages.length);
 
   useEffect(() => {
-    setGuestChatCount(readGuestQuota());
-    const interval = setInterval(() => {
-      setGuestChatCount(readGuestQuota());
-    }, 60 * 1000);
-    return () => clearInterval(interval);
+    const syncQuota = () => setGuestChatCount(readGuestQuota());
+    const initialTimer = setTimeout(syncQuota, 0);
+    const interval = setInterval(syncQuota, 60 * 1000);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
   }, [user, isOpen]);
 
-  // When drawer opens, always scroll to top if only greeting exists
   useEffect(() => {
     if (isOpen && messagesContainerRef.current && messages.length <= 1) {
       messagesContainerRef.current.scrollTop = 0;
     }
   }, [isOpen, messages.length]);
 
-  // When new messages are sent or received, scroll smoothly to bottom
   useEffect(() => {
     if (messages.length > prevMessagesLength.current) {
       messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -128,56 +155,64 @@ export const FloatingChatbot: React.FC = () => {
 
   const isGuestLimitReached = !user && guestChatCount >= MAX_GUEST_CHATS;
 
-  const sendQuery = async (rawText: string) => {
+  const sendQuery = async (
+    rawText: string,
+    options?: { isRetry?: boolean; retryErrorMsgId?: string }
+  ) => {
     const userText = rawText.trim();
     if (!userText || isLoading) return;
 
-    // Jika belum login dan sudah lewat 3x chat (percobaan chat ke-4)
-    if (!user && guestChatCount >= MAX_GUEST_CHATS) {
+    const currentQuota = readGuestQuota();
+    if (!user && currentQuota >= MAX_GUEST_CHATS) {
+      setGuestChatCount(currentQuota);
       setInput("");
       setMessages((prev) => [
         ...prev,
         {
-          id: `user-${Date.now()}`,
+          id: createLocalId("user"),
           conversation_id: conversationId || "quick-chat",
           role: "user",
           content: userText,
-          created_at: new Date().toISOString(),
+          created_at: nowIsoString(),
         },
         {
-          id: `limit-${Date.now()}`,
+          id: createLocalId("limit"),
           conversation_id: conversationId || "quick-chat",
           role: "assistant",
           content: `Anda telah mencapai batas maksimal ${MAX_GUEST_CHATS} kali chat tanpa login. Silakan masuk (login) sebagai pengguna untuk melanjutkan pertanyaan ke-${MAX_GUEST_CHATS + 1} dan berkonsultasi tanpa batas.`,
-          created_at: new Date().toISOString(),
+          created_at: nowIsoString(),
         },
       ]);
       return;
     }
 
-    setInput("");
-
-    if (!user) {
-      const currentCount = readGuestQuota();
-      const nextCount = currentCount + 1;
-      setGuestChatCount(nextCount);
-      saveGuestQuota(nextCount);
+    if (options?.isRetry && options.retryErrorMsgId) {
+      setMessages((prev) =>
+        prev.filter((m) => m.id !== options.retryErrorMsgId)
+      );
+    } else {
+      setInput("");
+      const userMessage: ChatMessage = {
+        id: createLocalId("user"),
+        conversation_id: conversationId || "quick-chat",
+        role: "user",
+        content: userText,
+        created_at: nowIsoString(),
+      };
+      setMessages((prev) => [...prev, userMessage]);
     }
 
-    const userMessage: ChatMessage = {
-      id: `user-${Date.now()}`,
-      conversation_id: conversationId || "quick-chat",
-      role: "user",
-      content: userText,
-      created_at: new Date().toISOString(),
-    };
-
-    setMessages((prev) => [...prev, userMessage]);
     setIsLoading(true);
+    const controller = new AbortController();
+    const timeout = setTimeout(
+      () => controller.abort(),
+      CLIENT_CHAT_TIMEOUT_MS
+    );
 
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           query: userText,
@@ -185,10 +220,37 @@ export const FloatingChatbot: React.FC = () => {
         }),
       });
 
-      const data = await res.json();
+      const rawBody = await res.text();
+      let data: {
+        ok?: boolean;
+        answer?: string;
+        error?: string;
+        conversation_id?: string;
+        message_id?: string;
+        log_id?: string | null;
+        sources?: ChatMessage["sources"];
+      } | null = null;
 
-      if (!res.ok) {
-        throw new Error(data.error || "Gagal memproses pertanyaan.");
+      try {
+        data = rawBody ? JSON.parse(rawBody) : null;
+      } catch {
+        data = null;
+      }
+
+      if (!res.ok || !data || data.ok === false || !data.answer) {
+        const friendlyMsg =
+          data?.error && typeof data.error === "string"
+            ? data.error
+            : DEFAULT_FRIENDLY_ERROR;
+        throw new Error(friendlyMsg);
+      }
+
+      // Kuota tamu hanya dikurangi apabila permintaan sukses dijawab
+      if (!user) {
+        const latestCount = readGuestQuota();
+        const nextCount = latestCount + 1;
+        setGuestChatCount(nextCount);
+        saveGuestQuota(nextCount);
       }
 
       if (data.conversation_id) {
@@ -196,30 +258,75 @@ export const FloatingChatbot: React.FC = () => {
       }
 
       const aiMessage: ChatMessage = {
-        id: `ai-${Date.now()}`,
+        id: data.message_id || createLocalId("ai"),
         conversation_id: data.conversation_id || conversationId || "quick-chat",
         role: "assistant",
-        content: data.answer || "Maaf, terjadi kendala saat memproses jawaban.",
+        content: data.answer,
         sources: data.sources || [],
-        created_at: new Date().toISOString(),
+        logId: data.log_id || null,
+        userQuery: userText,
+        feedback: null,
+        isError: false,
+        created_at: nowIsoString(),
       };
 
       setMessages((prev) => [...prev, aiMessage]);
     } catch (err: unknown) {
-      const errText =
-        err instanceof Error ? err.message : "Gagal menghubungi server.";
+      let friendlyError = DEFAULT_FRIENDLY_ERROR;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        friendlyError =
+          "Maaf, waktu pemrosesan jawaban habis karena koneksi sedang lambat. Silakan tekan Coba Lagi.";
+      } else if (
+        err instanceof Error &&
+        err.message &&
+        !err.message.toLowerCase().includes("failed to fetch") &&
+        !err.message.toLowerCase().includes("networkerror") &&
+        !err.message.toLowerCase().includes("aborted")
+      ) {
+        friendlyError = err.message;
+      }
+
       setMessages((prev) => [
         ...prev,
         {
-          id: `ai-${Date.now()}`,
-          conversation_id: "quick-chat",
+          id: createLocalId("err"),
+          conversation_id: conversationId || "quick-chat",
           role: "assistant",
-          content: `Terjadi kendala koneksi: ${errText}`,
-          created_at: new Date().toISOString(),
+          content: friendlyError,
+          isError: true,
+          retryQuery: userText,
+          created_at: nowIsoString(),
         },
       ]);
     } finally {
+      clearTimeout(timeout);
       setIsLoading(false);
+    }
+  };
+
+  const handleFeedback = async (msg: ChatMessage, value: FeedbackValue) => {
+    if (msg.feedback === value) return;
+
+    setMessages((prev) =>
+      prev.map((item) =>
+        item.id === msg.id ? { ...item, feedback: value } : item
+      )
+    );
+
+    try {
+      await fetch("/api/chat/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          log_id: msg.logId || null,
+          conversation_id: msg.conversation_id,
+          query: msg.userQuery,
+          response: msg.content,
+          feedback: value,
+        }),
+      });
+    } catch {
+      // Tetap pertahankan status tombol feedback secara optimistik di UI
     }
   };
 
@@ -232,7 +339,9 @@ export const FloatingChatbot: React.FC = () => {
     return null;
   }
 
-  const loginRedirectHref = `/login?redirect=${encodeURIComponent(pathname || "/")}`;
+  const loginRedirectHref = `/login?redirect=${encodeURIComponent(
+    pathname || "/"
+  )}`;
 
   return (
     <div className="fixed bottom-3 right-3 sm:bottom-6 sm:right-6 z-50 flex flex-col items-end">
@@ -263,7 +372,12 @@ export const FloatingChatbot: React.FC = () => {
                 </h4>
                 <p className="text-[10px] sm:text-[11px] text-[#D8C7B8] flex items-center gap-1.5">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  {user ? `Login: ${user.full_name}` : `Kuota Tamu: ${Math.min(guestChatCount, MAX_GUEST_CHATS)}/${MAX_GUEST_CHATS} Chat`}
+                  {user
+                    ? `Login: ${user.full_name}`
+                    : `Kuota Tamu: ${Math.min(
+                        guestChatCount,
+                        MAX_GUEST_CHATS
+                      )}/${MAX_GUEST_CHATS} Chat`}
                 </p>
               </div>
             </div>
@@ -274,7 +388,9 @@ export const FloatingChatbot: React.FC = () => {
                 onClick={() => setIsMaximized((prev) => !prev)}
                 className="p-1.5 rounded-lg text-[#D8C7B8] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                 title={isMaximized ? "Perkecil Tampilan" : "Perbesar Tampilan"}
-                aria-label={isMaximized ? "Perkecil Tampilan" : "Perbesar Tampilan"}
+                aria-label={
+                  isMaximized ? "Perkecil Tampilan" : "Perbesar Tampilan"
+                }
               >
                 {isMaximized ? (
                   <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -319,49 +435,129 @@ export const FloatingChatbot: React.FC = () => {
                 )}
 
                 <div
-                  className={`max-w-[82%] rounded-2xl p-2.5 sm:p-3 ${
+                  className={`max-w-[84%] rounded-2xl p-2.5 sm:p-3 ${
                     msg.role === "user"
                       ? "bg-[#4E2E1E] text-white rounded-br-none shadow-sm"
+                      : msg.isError
+                      ? "bg-[#FFF8F6] text-[#5C2318] border border-[#F2C6BE] rounded-bl-none shadow-xs"
                       : "bg-white text-[#2C1D13] border border-[#EADBCE] rounded-bl-none shadow-xs"
                   }`}
                 >
-                  <p className="whitespace-pre-line leading-relaxed">{msg.content}</p>
-
-                  {/* Sources Preview */}
-                  {msg.sources && msg.sources.length > 0 && (
-                    <div className="mt-2.5 pt-2 border-t border-[#E8DCCF] text-[10px] sm:text-[11px] text-[#7C6A5D]">
-                      <p className="font-bold flex items-center gap-1 text-[#4E2E1E] mb-1.5">
-                        <BookOpen className="w-3 h-3 text-[#DE992B] shrink-0" />
-                        Sumber & Referensi Internet:
-                      </p>
-                      <ul className="space-y-1.5">
-                        {msg.sources.map((s, idx) => (
-                          <li key={idx} className="leading-snug">
-                            {s.url ? (
-                              <a
-                                href={s.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-start gap-1 text-[#4E2E1E] hover:text-[#DE992B] font-medium hover:underline break-words"
-                              >
-                                <ExternalLink className="w-2.5 h-2.5 text-[#DE992B] shrink-0 mt-0.5" />
-                                <span>
-                                  {s.title}
-                                  {s.sourceName ? (
-                                    <span className="text-[#8C7A70] font-normal">
-                                      {" "}
-                                      ({s.sourceName})
-                                    </span>
-                                  ) : null}
-                                </span>
-                              </a>
-                            ) : (
-                              <span>• {s.title}</span>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
+                  {msg.isError ? (
+                    <div className="space-y-2.5">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-[#C94A38] shrink-0 mt-0.5" />
+                        <p className="whitespace-pre-line leading-relaxed">
+                          {msg.content}
+                        </p>
+                      </div>
+                      {msg.retryQuery && (
+                        <button
+                          type="button"
+                          disabled={isLoading}
+                          onClick={() =>
+                            sendQuery(msg.retryQuery!, {
+                              isRetry: true,
+                              retryErrorMsgId: msg.id,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#4E2E1E] hover:bg-[#382112] disabled:opacity-50 text-white font-semibold text-[11px] transition-colors cursor-pointer shadow-2xs"
+                        >
+                          <RotateCcw className="w-3 h-3 text-[#DE992B]" />
+                          <span>Coba Lagi</span>
+                        </button>
+                      )}
                     </div>
+                  ) : (
+                    <>
+                      <p className="whitespace-pre-line leading-relaxed">
+                        {msg.content}
+                      </p>
+
+                      {/* Sources Preview */}
+                      {msg.sources && msg.sources.length > 0 && (
+                        <div className="mt-2.5 pt-2 border-t border-[#E8DCCF] text-[10px] sm:text-[11px] text-[#7C6A5D]">
+                          <p className="font-bold flex items-center gap-1 text-[#4E2E1E] mb-1.5">
+                            <BookOpen className="w-3 h-3 text-[#DE992B] shrink-0" />
+                            Referensi & Jurnal Ilmiah:
+                          </p>
+                          <ul className="space-y-1.5">
+                            {msg.sources.map((s, idx) => (
+                              <li key={idx} className="leading-snug">
+                                {s.url ? (
+                                  <a
+                                    href={s.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-start gap-1 text-[#4E2E1E] hover:text-[#DE992B] font-medium hover:underline break-words"
+                                  >
+                                    <ExternalLink className="w-2.5 h-2.5 text-[#DE992B] shrink-0 mt-0.5" />
+                                    <span>
+                                      {s.title}
+                                      {s.sourceName ? (
+                                        <span className="text-[#8C7A70] font-normal">
+                                          {" "}
+                                          ({s.sourceName})
+                                        </span>
+                                      ) : null}
+                                    </span>
+                                  </a>
+                                ) : (
+                                  <span className="font-medium text-[#4E2E1E]">
+                                    • {s.title}
+                                    {s.author ? (
+                                      <span className="text-[#8C7A70] font-normal">
+                                        {" "}
+                                        — {s.author}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {/* Feedback Jempol Atas / Jempol Bawah */}
+                      {msg.role === "assistant" && msg.userQuery && (
+                        <div className="mt-2.5 pt-2 border-t border-[#F1E8DF] flex items-center justify-between gap-2 text-[10px] text-[#8C7A70]">
+                          <span>
+                            {msg.feedback
+                              ? "Terima kasih atas masukannya!"
+                              : "Jawaban membantu?"}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleFeedback(msg, "up")}
+                              title="Jawaban membantu"
+                              aria-label="Jawaban membantu"
+                              className={`p-1 rounded-lg border transition-colors cursor-pointer ${
+                                msg.feedback === "up"
+                                  ? "bg-emerald-50 border-emerald-300 text-emerald-700"
+                                  : "bg-[#FAF7F2] border-[#E8DCCF] text-[#7C6A5D] hover:border-[#4E2E1E] hover:text-[#4E2E1E]"
+                              }`}
+                            >
+                              <ThumbsUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleFeedback(msg, "down")}
+                              title="Jawaban kurang tepat"
+                              aria-label="Jawaban kurang tepat"
+                              className={`p-1 rounded-lg border transition-colors cursor-pointer ${
+                                msg.feedback === "down"
+                                  ? "bg-amber-50 border-amber-300 text-amber-800"
+                                  : "bg-[#FAF7F2] border-[#E8DCCF] text-[#7C6A5D] hover:border-[#4E2E1E] hover:text-[#4E2E1E]"
+                              }`}
+                            >
+                              <ThumbsDown className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -392,21 +588,27 @@ export const FloatingChatbot: React.FC = () => {
             <div className="px-2.5 sm:px-3 py-1.5 bg-[#FAF7F2] border-t border-[#EADBCE] flex gap-1.5 overflow-x-auto no-scrollbar text-[10px] sm:text-[11px]">
               <button
                 type="button"
-                onClick={() => sendQuery("Berapa kebutuhan kalsium ayam layer puncak?")}
+                onClick={() =>
+                  sendQuery("Berapa kebutuhan kalsium ayam layer puncak?")
+                }
                 className="px-2 py-0.5 rounded-full bg-white border border-[#E0D4C5] text-[#54321D] whitespace-nowrap hover:border-[#DE992B] transition-colors"
               >
                 Kalsium Layer
               </button>
               <button
                 type="button"
-                onClick={() => sendQuery("Bagaimana mitigasi penyakit ND dan AI?")}
+                onClick={() =>
+                  sendQuery("Bagaimana mitigasi penyakit ND dan AI?")
+                }
                 className="px-2 py-0.5 rounded-full bg-white border border-[#E0D4C5] text-[#54321D] whitespace-nowrap hover:border-[#DE992B] transition-colors"
               >
                 Biosekuriti ND/AI
               </button>
               <button
                 type="button"
-                onClick={() => sendQuery("Suhu optimal kandang closed-house?")}
+                onClick={() =>
+                  sendQuery("Suhu optimal kandang closed-house?")
+                }
                 className="px-2 py-0.5 rounded-full bg-white border border-[#E0D4C5] text-[#54321D] whitespace-nowrap hover:border-[#DE992B] transition-colors"
               >
                 Suhu Closed House
@@ -414,7 +616,7 @@ export const FloatingChatbot: React.FC = () => {
             </div>
           )}
 
-          {/* Guest Quota Notice or Login Prompt after 3 Chats */}
+          {/* Guest Quota Notice */}
           {!user && (
             <div
               className={`px-3 py-2 border-t border-[#EADBCE] text-[10px] sm:text-[11px] ${
@@ -426,7 +628,9 @@ export const FloatingChatbot: React.FC = () => {
               {isGuestLimitReached ? (
                 <div className="space-y-2 text-center">
                   <p className="font-semibold text-[#361D10]">
-                    Batas {MAX_GUEST_CHATS}x chat tanpa akun telah habis. Silakan login sebagai pengguna untuk lanjut bertanya ke-{MAX_GUEST_CHATS + 1} dan seterusnya.
+                    Batas {MAX_GUEST_CHATS}x chat tanpa akun telah habis.
+                    Silakan login sebagai pengguna untuk lanjut bertanya ke-
+                    {MAX_GUEST_CHATS + 1} dan seterusnya.
                   </p>
                   <div className="flex items-center justify-center gap-2">
                     <Link
@@ -448,7 +652,8 @@ export const FloatingChatbot: React.FC = () => {
                 </div>
               ) : (
                 <span>
-                  Gratis {MAX_GUEST_CHATS - guestChatCount}x chat lagi tanpa login.{" "}
+                  Gratis {MAX_GUEST_CHATS - guestChatCount}x chat lagi tanpa
+                  login.{" "}
                   <Link
                     href={loginRedirectHref}
                     className="font-bold text-[#965A2E] hover:underline"
@@ -474,7 +679,7 @@ export const FloatingChatbot: React.FC = () => {
               disabled={isLoading || isGuestLimitReached}
               placeholder={
                 isGuestLimitReached
-                  ? "Kuota 3x habis — silakan login untuk lanjut chat..."
+                  ? `Kuota ${MAX_GUEST_CHATS}x habis — silakan login untuk lanjut chat...`
                   : "Tanyakan seputar peternakan & pakan..."
               }
               className="flex-1 bg-[#FAF7F2] border border-[#E5DACD] focus:border-[#DE992B] disabled:opacity-60 disabled:cursor-not-allowed rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm text-[#2C1D13] outline-none"
@@ -491,9 +696,8 @@ export const FloatingChatbot: React.FC = () => {
         </div>
       )}
 
-      {/* Floating Trigger & Greeting Speech Bubble (Compact on Mobile) */}
+      {/* Floating Trigger & Greeting Speech Bubble */}
       <div className="flex items-center gap-1.5 sm:gap-3">
-        {/* Speech Bubble / Tooltip Notification */}
         {!isOpen && showBubble && (
           <div className="relative bg-white border border-[#E4D7C9] shadow-md sm:shadow-lg rounded-xl sm:rounded-2xl pl-2.5 pr-1.5 py-1 sm:pl-4 sm:pr-2.5 sm:py-2.5 text-[10px] sm:text-sm text-[#2C1D13] font-medium flex items-center gap-1 sm:gap-2 animate-in fade-in slide-in-from-right-3 duration-300 select-none whitespace-nowrap">
             <button
@@ -518,12 +722,10 @@ export const FloatingChatbot: React.FC = () => {
               <X className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             </button>
 
-            {/* Pointer arrow towards the floating button */}
             <div className="hidden sm:block absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 bg-white border-t border-r border-[#E4D7C9] rotate-45" />
           </div>
         )}
 
-        {/* Floating Mascot Button */}
         <button
           onClick={() => setIsOpen(!isOpen)}
           className="group relative w-10 h-10 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl bg-gradient-to-br from-[#965A2E] to-[#54321D] p-0.5 sm:p-1 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105 active:scale-95 border-2 border-[#FAF7F2] shrink-0"

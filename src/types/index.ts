@@ -36,6 +36,16 @@ export interface Conversation {
   last_message?: string;
 }
 
+export type FeedbackValue = "up" | "down";
+
+export type ChatErrorCode =
+  | "SUPABASE_ERROR"
+  | "LLM_RATE_LIMIT"
+  | "LLM_TIMEOUT"
+  | "LLM_AUTH_ERROR"
+  | "VALIDATION_ERROR"
+  | "UNKNOWN_ERROR";
+
 export interface ChatSource {
   title: string;
   author?: string;
@@ -44,6 +54,8 @@ export interface ChatSource {
   snippet?: string;
   url?: string;
   sourceName?: string;
+  category?: string;
+  similarity?: number;
 }
 
 export interface ChatMessage {
@@ -53,6 +65,11 @@ export interface ChatMessage {
   content: string;
   sources?: ChatSource[];
   created_at: string;
+  logId?: string | null;
+  userQuery?: string;
+  isError?: boolean;
+  retryQuery?: string;
+  feedback?: FeedbackValue | null;
 }
 
 export interface AuthSession {
