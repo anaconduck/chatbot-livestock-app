@@ -101,21 +101,30 @@ export default function AdminDocumentsPage() {
   };
 
   useEffect(() => {
+    let cacheTimer: ReturnType<typeof setTimeout> | undefined;
     if (typeof window !== "undefined") {
       const cached = sessionStorage.getItem("tanyaternak_riset_cache");
       if (cached) {
         try {
           const parsed = JSON.parse(cached);
           if (Array.isArray(parsed)) {
-            setDocuments(parsed);
-            setIsLoading(false);
+            cacheTimer = setTimeout(() => {
+              setDocuments(parsed);
+              setIsLoading(false);
+            }, 0);
           }
         } catch {
           // ignore
         }
       }
     }
-    loadDocuments();
+    const fetchTimer = setTimeout(() => {
+      void loadDocuments();
+    }, 0);
+    return () => {
+      if (cacheTimer) clearTimeout(cacheTimer);
+      clearTimeout(fetchTimer);
+    };
   }, []);
 
   const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {

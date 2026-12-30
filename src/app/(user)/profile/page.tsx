@@ -22,10 +22,12 @@ export default function ProfilePage() {
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    if (user) {
+    if (!user) return;
+    const timer = setTimeout(() => {
       setName(user.full_name || "");
       setPhone(user.phone || "");
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [user]);
 
   const handleSave = async (e: React.FormEvent) => {

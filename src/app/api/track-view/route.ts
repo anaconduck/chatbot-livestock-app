@@ -16,19 +16,19 @@ export async function POST(req: Request) {
     const adminClient = createAdminClient();
 
     // Insert record
-    const insertData: Record<string, any> = {
+    const insertData: Record<string, string> = {
       page_path: path,
       user_agent: userAgent.slice(0, 255),
     };
 
     if (visitorId) {
-      insertData.visitor_id = visitorId;
+      insertData.visitor_id = String(visitorId);
     }
 
     await adminClient.from("page_views").insert([insertData]);
 
     return NextResponse.json({ success: true });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json({ success: false, note: "Tracking skipped" });
   }
 }

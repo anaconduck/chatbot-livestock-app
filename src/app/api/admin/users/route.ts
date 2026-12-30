@@ -38,7 +38,7 @@ export async function GET() {
       }));
       return NextResponse.json({ users: mapped });
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("Error fetching users:", err);
   }
 
@@ -69,7 +69,9 @@ export async function PATCH(req: Request) {
 
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
     return NextResponse.json({ user: data, success: true });
-  } catch (err: any) {
-    return NextResponse.json({ error: err?.message || "Gagal memperbarui status pengguna." }, { status: 500 });
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Gagal memperbarui status pengguna.";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

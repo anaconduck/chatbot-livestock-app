@@ -74,17 +74,27 @@ export default function AdminDashboardPage() {
   };
 
   useEffect(() => {
+    let cacheTimer: ReturnType<typeof setTimeout> | undefined;
     if (typeof window !== "undefined") {
       const cached = sessionStorage.getItem(ADMIN_STATS_CACHE_KEY);
       if (cached) {
         try {
-          setStats(JSON.parse(cached));
+          const parsed = JSON.parse(cached);
+          cacheTimer = setTimeout(() => {
+            setStats(parsed);
+          }, 0);
         } catch {
           // ignore
         }
       }
     }
-    loadData();
+    const fetchTimer = setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => {
+      if (cacheTimer) clearTimeout(cacheTimer);
+      clearTimeout(fetchTimer);
+    };
   }, []);
 
   const funFactsCount = stats.funFactsCount;

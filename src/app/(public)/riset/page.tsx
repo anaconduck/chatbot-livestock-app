@@ -35,6 +35,7 @@ export default function RisetPage() {
   };
 
   useEffect(() => {
+    let cacheTimer: ReturnType<typeof setTimeout> | undefined;
     // Hapus sisa data simulasi lama di browser jika ada
     if (typeof window !== "undefined") {
       localStorage.removeItem("tanyaternak_riset_documents");
@@ -43,8 +44,10 @@ export default function RisetPage() {
         try {
           const parsed = JSON.parse(cachedDocs);
           if (Array.isArray(parsed)) {
-            setDocuments(parsed);
-            setIsLoading(false);
+            cacheTimer = setTimeout(() => {
+              setDocuments(parsed);
+              setIsLoading(false);
+            }, 0);
           }
         } catch {
           // ignore
@@ -75,6 +78,9 @@ export default function RisetPage() {
     };
 
     fetchDocuments();
+    return () => {
+      if (cacheTimer) clearTimeout(cacheTimer);
+    };
   }, []);
 
   const filteredAll = documents.filter(

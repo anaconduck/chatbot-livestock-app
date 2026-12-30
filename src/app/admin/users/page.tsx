@@ -14,9 +14,7 @@ import {
   Shield,
   ShieldCheck,
   Download,
-  Loader2,
   UserCheck,
-  MessageSquare,
 } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -57,21 +55,30 @@ export default function AdminUsersPage() {
   };
 
   useEffect(() => {
+    let cacheTimer: ReturnType<typeof setTimeout> | undefined;
     if (typeof window !== "undefined") {
       const cached = sessionStorage.getItem("tanyaternak_admin_users_cache");
       if (cached) {
         try {
           const parsed = JSON.parse(cached);
           if (Array.isArray(parsed)) {
-            setUsers(parsed);
-            setIsLoading(false);
+            cacheTimer = setTimeout(() => {
+              setUsers(parsed);
+              setIsLoading(false);
+            }, 0);
           }
         } catch {
           // ignore
         }
       }
     }
-    loadUsers();
+    const fetchTimer = setTimeout(() => {
+      void loadUsers();
+    }, 0);
+    return () => {
+      if (cacheTimer) clearTimeout(cacheTimer);
+      clearTimeout(fetchTimer);
+    };
   }, []);
 
   const toggleStatus = async (id: string, currentStatus: string) => {
@@ -95,8 +102,10 @@ export default function AdminUsersPage() {
         const err = await res.json();
         toast.error(`Gagal: ${err.error || "Terjadi kesalahan"}`);
       }
-    } catch (err: any) {
-      toast.error(`Gagal memperbarui status: ${err?.message}`);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "Terjadi kesalahan jaringan";
+      toast.error(`Gagal memperbarui status: ${message}`);
     }
   };
 

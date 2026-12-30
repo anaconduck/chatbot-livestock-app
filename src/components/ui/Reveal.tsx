@@ -26,8 +26,8 @@ export const Reveal: React.FC<RevealProps> = ({
       !("IntersectionObserver" in window) ||
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
     ) {
-      setIsVisible(true);
-      return;
+      const rafId = requestAnimationFrame(() => setIsVisible(true));
+      return () => cancelAnimationFrame(rafId);
     }
 
     const observer = new IntersectionObserver(
