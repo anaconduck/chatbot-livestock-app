@@ -690,7 +690,7 @@ function ChatInner() {
                   }
                   className="px-3 py-1 rounded-full bg-white border border-[#E2D5C7] text-[#4A2D1B] whitespace-nowrap hover:border-[#DE992B] transition-colors"
                 >
-                  🌾 Kalsium Layer
+                  Kalsium Layer
                 </button>
                 <button
                   onClick={() =>
@@ -700,7 +700,7 @@ function ChatInner() {
                   }
                   className="px-3 py-1 rounded-full bg-white border border-[#E2D5C7] text-[#4A2D1B] whitespace-nowrap hover:border-[#DE992B] transition-colors"
                 >
-                  🛡️ Biosekuriti 3 Zona
+                  Biosekuriti 3 Zona
                 </button>
                 <button
                   onClick={() =>
@@ -710,7 +710,7 @@ function ChatInner() {
                   }
                   className="px-3 py-1 rounded-full bg-white border border-[#E2D5C7] text-[#4A2D1B] whitespace-nowrap hover:border-[#DE992B] transition-colors"
                 >
-                  🌡️ Suhu Closed-House
+                  Suhu Closed-House
                 </button>
               </div>
             </div>
