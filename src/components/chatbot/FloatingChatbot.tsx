@@ -593,7 +593,7 @@ export const FloatingChatbot: React.FC = () => {
                 }
                 className="px-2 py-0.5 rounded-full bg-white border border-[#E0D4C5] text-[#54321D] whitespace-nowrap hover:border-[#DE992B] transition-colors"
               >
-                Kalsium Layer
+                🌾 Kalsium Layer
               </button>
               <button
                 type="button"
@@ -602,7 +602,7 @@ export const FloatingChatbot: React.FC = () => {
                 }
                 className="px-2 py-0.5 rounded-full bg-white border border-[#E0D4C5] text-[#54321D] whitespace-nowrap hover:border-[#DE992B] transition-colors"
               >
-                Biosekuriti ND/AI
+                🛡️ Biosekuriti ND/AI
               </button>
               <button
                 type="button"
@@ -611,7 +611,7 @@ export const FloatingChatbot: React.FC = () => {
                 }
                 className="px-2 py-0.5 rounded-full bg-white border border-[#E0D4C5] text-[#54321D] whitespace-nowrap hover:border-[#DE992B] transition-colors"
               >
-                Suhu Closed House
+                🌡️ Suhu Closed House
               </button>
             </div>
           )}
